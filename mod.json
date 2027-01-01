@@ -1,7 +1,7 @@
 {
   "geode": "6.2.1",
   "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
-  "version": "v1.0.0",
+  "version": "v1.0.1",
   "id": "nthanh29.touch-effects",
   "name": "Touch Effects",
   "developer": "nthanh",
