@@ -1,9 +1,17 @@
 {
   "geode": "6.2.1",
   "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
-  "version": "v2.0.0",
+  "version": "v2.1.0",
   "id": "nthanh29.touch-effects",
   "name": "Touch Effects",
   "developer": "nthanh29",
-  "description": "Touch effects with a built-in effect creator."
+  "description": "Touch effects with a built-in effect creator.",
+  "settings": {
+    "style": { "type": "string", "name": "Style", "default": "Blue Archive", "one-of": ["Classic", "Blue Archive", "Project Sekai", "Custom"] },
+    "color": { "type": "rgb", "name": "Classic Color", "default": "#5ac8ff" },
+    "size": { "type": "float", "name": "Size", "default": 1.0, "min": 0.3, "max": 3.0 },
+    "count": { "type": "int", "name": "Classic Dots per tap", "default": 10, "min": 3, "max": 30 },
+    "trail": { "type": "bool", "name": "Drag trail", "default": true },
+    "creator": { "type": "custom:open-editor", "name": "Effect Creator" }
+  }
 }
