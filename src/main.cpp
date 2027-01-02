@@ -257,7 +257,7 @@ public:
         auto& p = this->add(static_cast<Kind>(opt("shape")), start, life, size, paletteColor(colorIndex));
         float dir = (opt("angle") + vary("anglevar")) * TAU / 360.f;
         p.vel = polar({0, 0}, dir, std::max(0.f, opt("speed") + vary("speedvar")) * scale);
-        p.gravity2 = {static_cast<float>(opt("gravx")), static_cast<float>(opt("gravy"))};
+        p.gravity2 = CCPoint(static_cast<float>(opt("gravx")), static_cast<float>(opt("gravy")));
         p.drag = static_cast<float>(opt("friction"));
         p.spin = randf(-opt("spin"), opt("spin"));
         p.endRadius = static_cast<float>(opt("endsize"));
@@ -583,7 +583,7 @@ SettingNodeV3* OpenEditorSetting::createNode(float width) {
 
 $on_mod(Loaded) {
     (void)Mod::get()->registerCustomSettingType("open-editor", &OpenEditorSetting::parse);
-    listenForSettingChanges("custom-enabled", [](bool enabled) {
+    listenForSettingChanges<bool>("custom-enabled", [](bool enabled) {
         if (!enabled) return;
         queueInMainThread([] {
             FLAlertLayer::create("Notice",
