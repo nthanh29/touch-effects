@@ -4,6 +4,8 @@
 #include <Geode/ui/OverlayManager.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
+#include <Geode/ui/ColorPickPopup.hpp>
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -29,10 +31,6 @@ struct Option {
     std::vector<char const*> names;
 };
 
-static std::vector<char const*> const COLOR_NAMES = {
-    "White", "Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "Rainbow"
-};
-
 static std::vector<Option> const OPTIONS = {
     {"count", "Particles", 0, 1, 60, 12, {}},
     {"life", "Lifetime (x0.1s)", 0, 1, 20, 5, {}},
@@ -51,8 +49,9 @@ static std::vector<Option> const OPTIONS = {
     {"opacity", "Opacity %", 1, 5, 100, 100, {}},
     {"spin", "Spin", 1, 0, 15, 3, {}},
     {"shape", "Shape", 1, 0, 4, 1, {"Dot", "Triangle", "Square", "Diamond", "Sparkle"}},
-    {"color1", "Color 1", 1, 0, 9, 5, COLOR_NAMES},
-    {"color2", "Color 2", 1, 0, 9, 0, COLOR_NAMES},
+    {"rgb1", "Color 1", 1, 0, 0xFFFFFF, 0x50E1FF, {}},
+    {"rgb2", "Color 2", 1, 0, 0xFFFFFF, 0xFFFFFF, {}},
+    {"rainbow", "Rainbow", 1, 0, 1, 0, {"Off", "On"}},
     {"ring", "Ring", 1, 0, 3, 1, {"None", "Circle", "Triangle", "Square"}},
     {"glow", "Glow", 1, 0, 1, 1, {"Off", "On"}},
     {"trail", "Trail", 1, 0, 1, 1, {"Off", "On"}}
@@ -62,7 +61,10 @@ static std::string savedKey(char const* key) {
     return std::string("c-") + key;
 }
 
+static std::map<std::string, int> s_draft; // unsaved editor changes
+
 static int opt(char const* key) {
+    if (auto it = s_draft.find(key); it != s_draft.end()) return it->second;
     for (auto const& o : OPTIONS) {
         if (std::string_view(o.key) == key) {
             return std::clamp(Mod::get()->getSavedValue<int>(savedKey(key), o.def), o.min, o.max);
@@ -72,19 +74,21 @@ static int opt(char const* key) {
 }
 
 static void setOpt(Option const& o, int value) {
-    Mod::get()->setSavedValue<int>(savedKey(o.key), std::clamp(value, o.min, o.max));
+    s_draft[o.key] = std::clamp(value, o.min, o.max);
 }
 
-static ccColor3B paletteColor(int index) {
-    static ccColor3B const colors[] = {
-        {255, 255, 255}, {255, 70, 70}, {255, 150, 50}, {255, 230, 80}, {90, 230, 110},
-        {80, 225, 255}, {70, 130, 255}, {175, 110, 255}, {255, 110, 190}
-    };
-    if (index >= 9) index = static_cast<int>(randf(0.f, 8.99f));
-    return colors[index];
+static ccColor3B toColor(int rgb) {
+    return {static_cast<GLubyte>(rgb >> 16), static_cast<GLubyte>((rgb >> 8) & 255), static_cast<GLubyte>(rgb & 255)};
 }
 
-// ---------- Effect layer ----------
+static ccColor3B particleColor(char const* key) {
+    if (opt("rainbow") == 1) {
+        static int const colors[] = {0xFF4646, 0xFF9632, 0xFFE650, 0x5AE66E, 0x50E1FF, 0x4682FF, 0xAF6EFF, 0xFF6EBE};
+        return toColor(colors[static_cast<int>(randf(0.f, 7.99f))]);
+    }
+    return toColor(opt(key));
+}
+
 enum class Kind { Dot, Triangle, Square, Diamond, Sparkle, Ring, Arcs, Flash, Line };
 
 struct Particle {
@@ -248,13 +252,13 @@ public:
 
 public:
     // One custom particle using every editor parameter
-    void emit(CCPoint pos, int colorIndex, float scale) {
+    void emit(CCPoint pos, ccColor3B color, float scale) {
         auto vary = [](char const* key) { float v = opt(key); return randf(-v, v); };
         float life = std::max(.1f, (opt("life") + vary("lifevar")) / 10.f) * scale;
         float size = std::max(.5f, opt("size") + vary("sizevar"));
         CCPoint start{pos.x + vary("posvar"), pos.y + vary("posvar")};
 
-        auto& p = this->add(static_cast<Kind>(opt("shape")), start, life, size, paletteColor(colorIndex));
+        auto& p = this->add(static_cast<Kind>(opt("shape")), start, life, size, color);
         float dir = (opt("angle") + vary("anglevar")) * TAU / 360.f;
         p.vel = polar({0, 0}, dir, std::max(0.f, opt("speed") + vary("speedvar")) * scale);
         p.gravity2 = CCPoint(static_cast<float>(opt("gravx")), static_cast<float>(opt("gravy")));
@@ -267,19 +271,19 @@ public:
 
     void burstCustom(CCPoint pos) {
         if (int ring = opt("ring")) {
-            auto& p = this->add(Kind::Ring, pos, opt("life") / 10.f, 28.f, paletteColor(opt("color1")));
+            auto& p = this->add(Kind::Ring, pos, opt("life") / 10.f, 28.f, particleColor("rgb1"));
             p.sides = ring == 1 ? 32 : ring + 1;
             p.angle = TAU / 4;
             p.opacity = opt("opacity") / 100.f;
             p.glow = opt("glow") == 1;
         }
         for (int i = 0; i < opt("count"); i++) {
-            this->emit(pos, opt(i % 2 ? "color2" : "color1"), 1.f);
+            this->emit(pos, particleColor(i % 2 ? "rgb2" : "rgb1"), 1.f);
         }
     }
 
     void trailCustom(CCPoint to) {
-        if (opt("trail") == 1) this->emit(to, opt("color1"), .6f);
+        if (opt("trail") == 1) this->emit(to, particleColor("rgb1"), .6f);
     }
 
     void burst(CCPoint pos) {
@@ -339,6 +343,7 @@ class FXPopup : public geode::Popup {
 
         this->button("Motion", {230.f, 246.f}, menu_selector(FXPopup::onMotion));
         this->button("Visual", {310.f, 246.f}, menu_selector(FXPopup::onVisual));
+        this->button("Done", {410.f, 246.f}, menu_selector(FXPopup::onDone));
         this->button("Import", {36.f, 28.f}, menu_selector(FXPopup::onImport));
         this->button("Export", {90.f, 28.f}, menu_selector(FXPopup::onExport));
         this->button("Reset", {142.f, 28.f}, menu_selector(FXPopup::onReset));
@@ -373,13 +378,24 @@ class FXPopup : public geode::Popup {
         for (int i = 0; i < static_cast<int>(OPTIONS.size()); i++) {
             auto const& o = OPTIONS[i];
             if (o.page != m_tab) continue;
-            float y = 224.f - row++ * 19.5f;
+            float y = 224.f - row++ * 18.f;
 
             auto label = CCLabelBMFont::create(o.label, "goldFont.fnt");
             label->setAnchorPoint({0.f, .5f});
             label->setPosition({172.f, y});
             label->limitLabelWidth(90.f, .4f, .1f);
             m_page->addChild(label);
+
+            if (o.max == 0xFFFFFF) { // color swatch opens the picker
+                auto swatch = ColorChannelSprite::create();
+                swatch->setColor(toColor(opt(o.key)));
+                swatch->setScale(.4f);
+                auto item = CCMenuItemSpriteExtra::create(swatch, this, menu_selector(FXPopup::onColor));
+                item->setTag(i);
+                item->setPosition({375.f, y});
+                menu->addChild(item);
+                continue;
+            }
 
             bool named = !o.names.empty();
             auto value = CCLabelBMFont::create(valueText(o).c_str(), "bigFont.fnt");
@@ -406,6 +422,29 @@ class FXPopup : public geode::Popup {
                 m_page->addChild(slider);
             }
         }
+    }
+
+    void onColor(CCObject* sender) {
+        int i = sender->getTag();
+        auto picker = ColorPickPopup::create(toColor(opt(OPTIONS[i].key)));
+        picker->setCallback([self = Ref(this), i](ccColor4B const& c) {
+            setOpt(OPTIONS[i], (c.r << 16) | (c.g << 8) | c.b);
+            self->rebuild();
+        });
+        picker->show();
+    }
+
+    void onDone(CCObject*) {
+        createQuickPopup("Done", "Save your changes?", "Discard", "Confirm",
+            [self = Ref(this)](FLAlertLayer*, bool confirm) {
+                if (confirm) {
+                    for (auto const& [key, value] : s_draft) {
+                        Mod::get()->setSavedValue<int>(savedKey(key.c_str()), value);
+                    }
+                }
+                s_draft.clear();
+                self->onClose(nullptr);
+            });
     }
 
     void updateValue(int i) {
@@ -494,7 +533,10 @@ class FXPopup : public geode::Popup {
 public:
     static inline FXPopup* s_open = nullptr;
 
-    ~FXPopup() override { s_open = nullptr; }
+    ~FXPopup() override {
+        s_open = nullptr;
+        s_draft.clear(); // closing with X discards
+    }
 
     void previewTouch(CCPoint world) {
         auto pos = m_preview->convertToNodeSpace(world);
@@ -541,6 +583,20 @@ protected:
     bool init(std::shared_ptr<OpenEditorSetting> setting, float width) {
         if (!SettingNodeV3::init(setting, width)) return false;
 
+        m_notice = setting->getKey() == "fanmade-notice";
+        m_warning = CCLabelBMFont::create(
+            m_notice ? "Turn off Custom > Enabled to use" : "Turn on Enabled first", "bigFont.fnt");
+        m_warning->setColor({255, 70, 70});
+        m_warning->limitLabelWidth(m_notice ? width * .8f : width * .3f, .35f, .1f);
+        m_warning->setPosition({width * (m_notice ? .5f : .6f), this->getContentSize().height / 2});
+        this->addChild(m_warning);
+        this->scheduleUpdate();
+        this->update(0.f);
+        if (m_notice) {
+            this->updateState(nullptr);
+            return true;
+        }
+
         auto sprite = ButtonSprite::create("View", "goldFont.fnt", "GJ_button_01.png", .8f);
         sprite->setScale(.6f);
         auto button = CCMenuItemSpriteExtra::create(
@@ -559,11 +615,16 @@ protected:
         openEditor();
     }
 
+    void update(float) override {
+        bool custom = Mod::get()->getSettingValue<bool>("custom-enabled");
+        m_warning->setVisible(m_notice ? custom : !custom);
+    }
+
     void onCommit() override {}
     void onResetToDefault() override {}
 
 public:
-    static inline CCNode* s_button = nullptr;
+    static inline CCMenuItemSpriteExtra* s_button = nullptr;
 
     ~OpenEditorNode() override {
         if (s_button == m_button) s_button = nullptr;
@@ -571,7 +632,9 @@ public:
 
     static void openEditor() {
         queueInMainThread([] {
-            if (!FXPopup::s_open) FXPopup::create()->show();
+            if (!FXPopup::s_open && Mod::get()->getSettingValue<bool>("custom-enabled")) {
+                FXPopup::create()->show();
+            }
         });
     }
 
@@ -592,7 +655,9 @@ public:
     }
 
 private:
-    CCNode* m_button = nullptr;
+    CCMenuItemSpriteExtra* m_button = nullptr;
+    CCLabelBMFont* m_warning = nullptr;
+    bool m_notice = false;
 
 public:
     static OpenEditorNode* create(std::shared_ptr<OpenEditorSetting> setting, float width) {
@@ -617,17 +682,24 @@ SettingNodeV3* OpenEditorSetting::createNode(float width) {
 
 $on_mod(Loaded) {
     (void)Mod::get()->registerCustomSettingType("open-editor", &OpenEditorSetting::parse);
-    listenForSettingChanges<bool>("custom-enabled", [](bool enabled) {
-        if (!enabled) return;
-        queueInMainThread([] {
-            FLAlertLayer::create("Notice",
-                "<cr>Custom is ON. Turn it off to use Fanmade effects.</c>", "OK")->show();
-        });
-    });
 }
 
 class $modify(CCTouchDispatcher) {
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
+        // Bounce the View button ourselves
+        static bool pressed = false;
+        if (set && !FXPopup::s_open && OpenEditorNode::s_button) {
+            for (auto it = set->begin(); it != set->end(); ++it) {
+                auto pos = static_cast<CCTouch*>(*it)->getLocation();
+                if (type == CCTOUCHBEGAN && OpenEditorNode::hitsButton(pos)) {
+                    pressed = true;
+                    OpenEditorNode::s_button->selected();
+                } else if (pressed && (type == CCTOUCHENDED || type == CCTOUCHCANCELLED)) {
+                    pressed = false;
+                    OpenEditorNode::s_button->unselected();
+                }
+            }
+        }
         // The settings menu may not receive the tap, so detect it here too
         if (set && type == CCTOUCHENDED && !FXPopup::s_open) {
             for (auto it = set->begin(); it != set->end(); ++it) {
