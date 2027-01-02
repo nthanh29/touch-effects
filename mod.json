@@ -1,18 +1,19 @@
 {
   "geode": "6.2.1",
   "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
-  "version": "v3.1.0",
+  "version": "v1.0.6",
   "id": "nthanh29.touch-effects",
   "name": "Touch Effects",
   "developer": "nthanh29",
   "description": "Fanmade touch effects and a custom effect creator.",
   "settings": {
     "fanmade-title": { "type": "title", "name": "Fanmade effects" },
-    "fanmade-notice": { "type": "custom:open-editor", "name": " " },
-    "style": { "type": "string", "name": "Style", "default": "Blue Archive", "one-of": ["Blue Archive", "Project Sekai"], "enable-if": "!custom-enabled", "enable-if-description": "Turn off Custom > Enabled first." },
-    "trail": { "type": "bool", "name": "Drag trail", "default": true, "enable-if": "!custom-enabled", "enable-if-description": "Turn off Custom > Enabled first." },
+    "style": { "type": "string", "name": "Style", "description": "Fanmade tap effect inspired by a game.", "default": "Blue Archive", "one-of": ["Blue Archive", "Project Sekai"], "enable-if": "!custom-enabled", "enable-if-description": "Turn off Custom > Enabled first." },
+    "trail": { "type": "bool", "name": "Drag trail", "description": "Leaves a trail while you drag (fanmade styles).", "default": true, "enable-if": "!custom-enabled", "enable-if-description": "Turn off Custom > Enabled first." },
     "custom-title": { "type": "title", "name": "Custom" },
-    "custom-enabled": { "type": "bool", "name": "Enabled", "default": false },
-    "creator": { "type": "custom:open-editor", "name": "Effect Creator" }
+    "custom-enabled": { "type": "bool", "name": "Enabled", "description": "Use your own effect instead of the fanmade ones. Press Apply after changing.", "default": false },
+    "creator": { "type": "custom:open-editor", "name": "Effect Creator", "description": "Design, preview, import and export your own effect." },
+    "update-title": { "type": "title", "name": "Updates" },
+    "check-update": { "type": "custom:open-editor", "name": "Check for update", "description": "Looks for a newer release on GitHub." }
   }
 }
