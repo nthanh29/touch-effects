@@ -547,6 +547,8 @@ protected:
             sprite, this, menu_selector(OpenEditorNode::onOpen)
         );
         this->getButtonMenu()->addChildAtPosition(button, Anchor::Center);
+        m_button = button;
+        s_button = button;
         this->getButtonMenu()->setContentWidth(60);
         this->getButtonMenu()->updateLayout();
         this->updateState(nullptr);
@@ -554,11 +556,43 @@ protected:
     }
 
     void onOpen(CCObject*) {
-        queueInMainThread([] { FXPopup::create()->show(); });
+        openEditor();
     }
 
     void onCommit() override {}
     void onResetToDefault() override {}
+
+public:
+    static inline CCNode* s_button = nullptr;
+
+    ~OpenEditorNode() override {
+        if (s_button == m_button) s_button = nullptr;
+    }
+
+    static void openEditor() {
+        queueInMainThread([] {
+            if (!FXPopup::s_open) FXPopup::create()->show();
+        });
+    }
+
+    // Is this screen point on the visible View button?
+    static bool hitsButton(CCPoint world) {
+        if (!s_button || !s_button->isRunning()) return false;
+        for (CCNode* node = s_button; node; node = node->getParent()) {
+            if (!node->isVisible()) return false;
+            if (node->getID() == "settings-list") { // ignore rows scrolled out of view
+                auto p = node->convertToNodeSpace(world);
+                auto size = node->getContentSize();
+                if (p.x < 0 || p.y < 0 || p.x > size.width || p.y > size.height) return false;
+            }
+        }
+        auto p = s_button->convertToNodeSpace(world);
+        auto size = s_button->getContentSize();
+        return p.x >= 0 && p.y >= 0 && p.x <= size.width && p.y <= size.height;
+    }
+
+private:
+    CCNode* m_button = nullptr;
 
 public:
     static OpenEditorNode* create(std::shared_ptr<OpenEditorSetting> setting, float width) {
@@ -594,6 +628,18 @@ $on_mod(Loaded) {
 
 class $modify(CCTouchDispatcher) {
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
+        // The settings menu may not receive the tap, so detect it here too
+        if (set && type == CCTOUCHENDED && !FXPopup::s_open) {
+            for (auto it = set->begin(); it != set->end(); ++it) {
+                auto touch = static_cast<CCTouch*>(*it);
+                auto start = touch->getStartLocation();
+                auto end = touch->getLocation();
+                if (ccpDistance(start, end) < 10.f && // a tap, not a scroll
+                    OpenEditorNode::hitsButton(start) && OpenEditorNode::hitsButton(end)) {
+                    OpenEditorNode::openEditor();
+                }
+            }
+        }
         if (set && (type == CCTOUCHBEGAN || type == CCTOUCHMOVED)) {
             for (auto it = set->begin(); it != set->end(); ++it) {
                 auto touch = static_cast<CCTouch*>(*it);
