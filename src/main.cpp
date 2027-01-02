@@ -6,6 +6,10 @@
 #include <Geode/utils/file.hpp>
 #include <Geode/ui/ColorPickPopup.hpp>
 #include <map>
+#include <Geode/utils/web.hpp>
+#include <Geode/modify/MenuLayer.hpp>
+#include <atomic>
+#include <chrono>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -314,6 +318,35 @@ public:
 };
 
 // ---------- Editor window ----------
+static char const* infoText(std::string_view key) {
+    static std::map<std::string_view, char const*> const texts = {
+        {"count", "Particles spawned on each tap."},
+        {"life", "How long a particle lasts (x0.1 seconds)."},
+        {"lifevar", "Random difference added to the lifetime."},
+        {"speed", "How fast particles fly out."},
+        {"speedvar", "Random difference added to the speed."},
+        {"angle", "Main flying direction. 90 is up."},
+        {"anglevar", "Spread around the angle. 180 is all directions."},
+        {"gravx", "Pulls particles left (-) or right (+)."},
+        {"gravy", "Pulls particles down (-) or up (+)."},
+        {"posvar", "Random offset from the touch point."},
+        {"friction", "How quickly particles slow down."},
+        {"size", "Particle size when it appears."},
+        {"sizevar", "Random difference added to the size."},
+        {"endsize", "Particle size when it disappears."},
+        {"opacity", "How solid particles look."},
+        {"spin", "How fast particles rotate."},
+        {"shape", "Shape of each particle."},
+        {"rgb1", "First particle color. Also used by ring and trail."},
+        {"rgb2", "Second particle color."},
+        {"rainbow", "Random colors instead of Color 1 and 2."},
+        {"ring", "Outline that expands from the touch point."},
+        {"glow", "Additive blending for a glowing look."},
+        {"trail", "Particles follow your finger while dragging."}
+    };
+    return texts.at(key);
+}
+
 class FXPopup : public geode::Popup {
     CCNode* m_page = nullptr;
     TouchFXLayer* m_preview = nullptr;
@@ -343,7 +376,8 @@ class FXPopup : public geode::Popup {
 
         this->button("Motion", {230.f, 246.f}, menu_selector(FXPopup::onMotion));
         this->button("Visual", {310.f, 246.f}, menu_selector(FXPopup::onVisual));
-        this->button("Done", {410.f, 246.f}, menu_selector(FXPopup::onDone));
+        this->bigButton("Discard", "GJ_button_06.png", {338.f, 268.f}, menu_selector(FXPopup::onDiscard));
+        this->bigButton("Done", "GJ_button_01.png", {414.f, 268.f}, menu_selector(FXPopup::onDone));
         this->button("Import", {36.f, 28.f}, menu_selector(FXPopup::onImport));
         this->button("Export", {90.f, 28.f}, menu_selector(FXPopup::onExport));
         this->button("Reset", {142.f, 28.f}, menu_selector(FXPopup::onReset));
@@ -382,9 +416,16 @@ class FXPopup : public geode::Popup {
 
             auto label = CCLabelBMFont::create(o.label, "goldFont.fnt");
             label->setAnchorPoint({0.f, .5f});
-            label->setPosition({172.f, y});
-            label->limitLabelWidth(90.f, .4f, .1f);
+            label->setPosition({182.f, y});
+            label->limitLabelWidth(82.f, .4f, .1f);
             m_page->addChild(label);
+
+            auto icon = CCSprite::createWithSpriteFrameName("GJ_infoIcon_001.png");
+            icon->setScale(.35f);
+            auto info = CCMenuItemSpriteExtra::create(icon, this, menu_selector(FXPopup::onInfo));
+            info->setTag(i);
+            info->setPosition({173.f, y});
+            menu->addChild(info);
 
             if (o.max == 0xFFFFFF) { // color swatch opens the picker
                 auto swatch = ColorChannelSprite::create();
@@ -434,18 +475,39 @@ class FXPopup : public geode::Popup {
         picker->show();
     }
 
-    void onDone(CCObject*) {
-        createQuickPopup("Done", "Save your changes?", "Discard", "Confirm",
-            [self = Ref(this)](FLAlertLayer*, bool confirm) {
-                if (confirm) {
-                    for (auto const& [key, value] : s_draft) {
-                        Mod::get()->setSavedValue<int>(savedKey(key.c_str()), value);
-                    }
-                }
-                s_draft.clear();
-                self->onClose(nullptr);
-            });
+    void bigButton(char const* text, char const* bg, CCPoint pos, SEL_MenuHandler handler) {
+        auto sprite = ButtonSprite::create(text, "goldFont.fnt", bg, .8f);
+        sprite->setScale(.65f);
+        auto item = CCMenuItemSpriteExtra::create(sprite, this, handler);
+        item->setPosition(pos);
+        m_buttonMenu->addChild(item);
     }
+
+    void onInfo(CCObject* sender) {
+        auto const& o = OPTIONS[sender->getTag()];
+        FLAlertLayer::create(o.label, infoText(o.key), "OK")->show();
+    }
+
+    void closeNow() {
+        s_draft.clear();
+        Popup::onClose(nullptr);
+    }
+
+    void ask(char const* title, char const* text, char const* yes, bool save) {
+        createQuickPopup(title, text, "Cancel", yes, [self = Ref(this), save](FLAlertLayer*, bool ok) {
+            if (!ok) return;
+            if (save) {
+                for (auto const& [key, value] : s_draft) {
+                    Mod::get()->setSavedValue<int>(savedKey(key.c_str()), value);
+                }
+            }
+            self->closeNow();
+        });
+    }
+
+    void onDone(CCObject*) { this->ask("Done", "Save your changes?", "Confirm", true); }
+    void onDiscard(CCObject*) { this->ask("Discard", "Discard your changes?", "Discard", false); }
+    void onClose(CCObject*) override { this->ask("Close", "Leave without saving?", "Leave", false); }
 
     void updateValue(int i) {
         m_values[i]->setString(valueText(OPTIONS[i]).c_str());
@@ -556,7 +618,151 @@ public:
     }
 };
 
-// ---------- "Open" button inside the mod settings ----------
+// ---------- Updater (GitHub releases) ----------
+static constexpr char const* RELEASE_URL =
+    "https://api.github.com/repos/nthanh29/touch-effects/releases/latest";
+
+class UpdatePopup : public geode::Popup {
+    std::string m_url;
+    CCLabelBMFont* m_text = nullptr;
+    CCLayerColor* m_barBack = nullptr;
+    CCLayerColor* m_bar = nullptr;
+    CCMenuItemSpriteExtra* m_later = nullptr;
+    CCMenuItemSpriteExtra* m_update = nullptr;
+    CCMenuItemSpriteExtra* m_restart = nullptr;
+    std::shared_ptr<std::atomic<float>> m_progress = std::make_shared<std::atomic<float>>(0.f);
+    async::TaskHolder<web::WebResponse> m_download;
+    bool m_busy = false;
+
+    CCMenuItemSpriteExtra* addButton(char const* text, char const* bg, float x, SEL_MenuHandler handler) {
+        auto sprite = ButtonSprite::create(text, "goldFont.fnt", bg, .8f);
+        sprite->setScale(.7f);
+        auto item = CCMenuItemSpriteExtra::create(sprite, this, handler);
+        item->setPosition({x, 35.f});
+        m_buttonMenu->addChild(item);
+        return item;
+    }
+
+    void say(std::string const& text) {
+        m_text->setString(text.c_str());
+        m_text->limitLabelWidth(240.f, .45f, .1f);
+    }
+
+    bool init(std::string const& url, std::string const& version) {
+        if (!Popup::init(270.f, 150.f)) return false;
+        m_url = url;
+        this->setTitle("Update");
+        m_text = CCLabelBMFont::create("", "bigFont.fnt");
+        m_text->setPosition({135.f, 95.f});
+        m_mainLayer->addChild(m_text);
+        this->say("Touch Effects " + version + " is available");
+
+        m_barBack = CCLayerColor::create({0, 0, 0, 150}, 200.f, 10.f);
+        m_barBack->setPosition({35.f, 65.f});
+        m_bar = CCLayerColor::create({80, 225, 255, 255}, 200.f, 10.f);
+        m_bar->setPosition({35.f, 65.f});
+        m_bar->setScaleX(0.f);
+        m_bar->ignoreAnchorPointForPosition(false);
+        m_bar->setAnchorPoint({0.f, 0.f});
+        m_barBack->setVisible(false);
+        m_mainLayer->addChild(m_barBack);
+        m_mainLayer->addChild(m_bar);
+
+        m_later = this->addButton("Later", "GJ_button_04.png", 85.f, menu_selector(UpdatePopup::onLater));
+        m_update = this->addButton("Update", "GJ_button_02.png", 185.f, menu_selector(UpdatePopup::onUpdate));
+        m_restart = this->addButton("Restart", "GJ_button_01.png", 135.f, menu_selector(UpdatePopup::onRestart));
+        m_restart->setVisible(false);
+        this->scheduleUpdate();
+        s_shown = true;
+        return true;
+    }
+
+    void onLater(CCObject*) { this->onClose(nullptr); }
+    void onRestart(CCObject*) { geode::utils::game::restart(true); }
+
+    void onUpdate(CCObject*) {
+        m_busy = true;
+        m_later->setVisible(false);
+        m_update->setVisible(false);
+        m_barBack->setVisible(true);
+        m_progress->store(0.f);
+
+        auto req = web::WebRequest();
+        req.userAgent("touch-effects");
+        req.onProgress([progress = m_progress](web::WebProgress const& p) {
+            if (p.downloadTotal() > 0) {
+                progress->store(static_cast<float>(p.downloaded()) / p.downloadTotal());
+            }
+        });
+        m_download.spawn(req.get(m_url), [this](web::WebResponse res) {
+            m_busy = false;
+            if (res.ok() && res.into(Mod::get()->getPackagePath()).isOk()) {
+                m_bar->setScaleX(1.f);
+                this->say("Done! Restart to apply.");
+                m_restart->setVisible(true);
+            } else {
+                this->say("Download failed, try again");
+                m_later->setVisible(true);
+                m_update->setVisible(true);
+            }
+        });
+    }
+
+    void update(float) override {
+        if (!m_busy) return;
+        float value = std::clamp(m_progress->load(), 0.f, 1.f);
+        m_bar->setScaleX(value);
+        this->say(fmt::format("Downloading... {}%", static_cast<int>(value * 100)));
+    }
+
+public:
+    static inline bool s_shown = false;
+
+    ~UpdatePopup() override { s_shown = false; }
+
+    static UpdatePopup* create(std::string const& url, std::string const& version) {
+        auto popup = new UpdatePopup;
+        if (popup->init(url, version)) {
+            popup->autorelease();
+            return popup;
+        }
+        delete popup;
+        return nullptr;
+    }
+};
+
+// manual = pressed the button, so always report the result
+static void checkForUpdate(bool manual) {
+    static auto* task = new async::TaskHolder<web::WebResponse>;
+    auto req = web::WebRequest();
+    req.userAgent("touch-effects");
+    task->spawn(req.get(RELEASE_URL), [manual](web::WebResponse res) {
+        auto fail = [manual] {
+            if (manual) Notification::create("Could not check for updates", NotificationIcon::Error)->show();
+        };
+        if (!res.ok()) return fail();
+        auto json = res.json();
+        if (json.isErr()) return fail();
+        auto data = json.unwrap();
+        std::string tag = data["tag_name"].asString().unwrapOr("");
+        auto remote = VersionInfo::parse(tag);
+        if (remote.isErr()) return fail();
+
+        if (remote.unwrap() > Mod::get()->getVersion()) {
+            for (auto const& asset : data["assets"]) {
+                std::string url = asset["browser_download_url"].asString().unwrapOr("");
+                if (url.ends_with(".geode")) {
+                    if (!UpdatePopup::s_shown && !PlayLayer::get()) UpdatePopup::create(url, tag)->show();
+                    return;
+                }
+            }
+            return fail();
+        }
+        if (manual) Notification::create("You have the latest version", NotificationIcon::Success)->show();
+    });
+}
+
+// ---------- Buttons inside the mod settings ----------
 class OpenEditorSetting : public SettingV3 {
 public:
     static Result<std::shared_ptr<SettingV3>> parse(
@@ -579,69 +785,79 @@ public:
 };
 
 class OpenEditorNode : public SettingNodeV3 {
+    CCMenuItemSpriteExtra* m_button = nullptr;
+    CCLabelBMFont* m_warning = nullptr;
+    bool m_isCreator = false;
+
 protected:
     bool init(std::shared_ptr<OpenEditorSetting> setting, float width) {
         if (!SettingNodeV3::init(setting, width)) return false;
+        m_isCreator = setting->getKey() == "creator";
 
-        m_notice = setting->getKey() == "fanmade-notice";
-        m_warning = CCLabelBMFont::create(
-            m_notice ? "Turn off Custom > Enabled to use" : "Turn on Enabled first", "bigFont.fnt");
-        m_warning->setColor({255, 70, 70});
-        m_warning->limitLabelWidth(m_notice ? width * .8f : width * .3f, .35f, .1f);
-        m_warning->setPosition({width * (m_notice ? .5f : .6f), this->getContentSize().height / 2});
-        this->addChild(m_warning);
-        this->scheduleUpdate();
-        this->update(0.f);
-        if (m_notice) {
-            this->updateState(nullptr);
-            return true;
+        if (m_isCreator) {
+            m_warning = CCLabelBMFont::create("Turn on Enabled first", "bigFont.fnt");
+            m_warning->setColor({255, 70, 70});
+            m_warning->limitLabelWidth(width * .3f, .35f, .1f);
+            m_warning->setPosition({width * .6f, this->getContentSize().height / 2});
+            this->addChild(m_warning);
+            this->schedule(schedule_selector(OpenEditorNode::refresh), .1f);
+            this->refresh(0.f);
         }
 
-        auto sprite = ButtonSprite::create("View", "goldFont.fnt", "GJ_button_01.png", .8f);
+        auto sprite = ButtonSprite::create(m_isCreator ? "View" : "Check", "goldFont.fnt", "GJ_button_01.png", .8f);
         sprite->setScale(.6f);
-        auto button = CCMenuItemSpriteExtra::create(
-            sprite, this, menu_selector(OpenEditorNode::onOpen)
-        );
-        this->getButtonMenu()->addChildAtPosition(button, Anchor::Center);
-        m_button = button;
-        s_button = button;
+        m_button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(OpenEditorNode::onPress));
+        this->getButtonMenu()->addChildAtPosition(m_button, Anchor::Center);
         this->getButtonMenu()->setContentWidth(60);
         this->getButtonMenu()->updateLayout();
         this->updateState(nullptr);
+        s_nodes.push_back(this);
         return true;
     }
 
-    void onOpen(CCObject*) {
-        openEditor();
+    void refresh(float) {
+        if (m_warning) m_warning->setVisible(!Mod::get()->getSettingValue<bool>("custom-enabled"));
     }
 
-    void update(float) override {
-        bool custom = Mod::get()->getSettingValue<bool>("custom-enabled");
-        m_warning->setVisible(m_notice ? custom : !custom);
+    // called by Geode when settings change, so the red text updates at once
+    void updateState(CCNode* invoker) override {
+        SettingNodeV3::updateState(invoker);
+        this->refresh(0.f);
     }
+
+    void onPress(CCObject*) { this->activate(); }
 
     void onCommit() override {}
     void onResetToDefault() override {}
 
 public:
-    static inline CCMenuItemSpriteExtra* s_button = nullptr;
+    static inline std::vector<OpenEditorNode*> s_nodes;
 
-    ~OpenEditorNode() override {
-        if (s_button == m_button) s_button = nullptr;
-    }
+    ~OpenEditorNode() override { std::erase(s_nodes, this); }
 
-    static void openEditor() {
-        queueInMainThread([] {
-            if (!FXPopup::s_open && Mod::get()->getSettingValue<bool>("custom-enabled")) {
-                FXPopup::create()->show();
+    CCMenuItemSpriteExtra* button() { return m_button; }
+
+    void activate() {
+        bool creator = m_isCreator;
+        queueInMainThread([creator] {
+            static std::chrono::steady_clock::time_point lastCheck; // menu and tap check can both fire
+            if (creator) {
+                if (!FXPopup::s_open && Mod::get()->getSettingValue<bool>("custom-enabled")) {
+                    FXPopup::create()->show();
+                }
+                return;
             }
+            auto now = std::chrono::steady_clock::now();
+            if (now - lastCheck < std::chrono::seconds(1)) return;
+            lastCheck = now;
+            checkForUpdate(true);
         });
     }
 
-    // Is this screen point on the visible View button?
-    static bool hitsButton(CCPoint world) {
-        if (!s_button || !s_button->isRunning()) return false;
-        for (CCNode* node = s_button; node; node = node->getParent()) {
+    // Is this screen point on the visible button?
+    bool hits(CCPoint world) {
+        if (!m_button || !m_button->isRunning()) return false;
+        for (CCNode* node = m_button; node; node = node->getParent()) {
             if (!node->isVisible()) return false;
             if (node->getID() == "settings-list") { // ignore rows scrolled out of view
                 auto p = node->convertToNodeSpace(world);
@@ -649,17 +865,14 @@ public:
                 if (p.x < 0 || p.y < 0 || p.x > size.width || p.y > size.height) return false;
             }
         }
-        auto p = s_button->convertToNodeSpace(world);
-        auto size = s_button->getContentSize();
+        auto p = m_button->convertToNodeSpace(world);
+        auto size = m_button->getContentSize();
         return p.x >= 0 && p.y >= 0 && p.x <= size.width && p.y <= size.height;
     }
 
-private:
-    CCMenuItemSpriteExtra* m_button = nullptr;
-    CCLabelBMFont* m_warning = nullptr;
-    bool m_notice = false;
+    bool hasUncommittedChanges() const override { return false; }
+    bool hasNonDefaultValue() const override { return false; }
 
-public:
     static OpenEditorNode* create(std::shared_ptr<OpenEditorSetting> setting, float width) {
         auto ret = new OpenEditorNode();
         if (ret->init(setting, width)) {
@@ -669,9 +882,6 @@ public:
         delete ret;
         return nullptr;
     }
-
-    bool hasUncommittedChanges() const override { return false; }
-    bool hasNonDefaultValue() const override { return false; }
 };
 
 SettingNodeV3* OpenEditorSetting::createNode(float width) {
@@ -684,31 +894,39 @@ $on_mod(Loaded) {
     (void)Mod::get()->registerCustomSettingType("open-editor", &OpenEditorSetting::parse);
 }
 
+// ---------- Hooks ----------
+class $modify(MenuLayer) {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        static bool checked = false;
+        if (!checked) { // once per game launch
+            checked = true;
+            checkForUpdate(false);
+        }
+        return true;
+    }
+};
+
 class $modify(CCTouchDispatcher) {
     void touches(CCSet* set, CCEvent* event, unsigned int type) {
-        // Bounce the View button ourselves
-        static bool pressed = false;
-        if (set && !FXPopup::s_open && OpenEditorNode::s_button) {
-            for (auto it = set->begin(); it != set->end(); ++it) {
-                auto pos = static_cast<CCTouch*>(*it)->getLocation();
-                if (type == CCTOUCHBEGAN && OpenEditorNode::hitsButton(pos)) {
-                    pressed = true;
-                    OpenEditorNode::s_button->selected();
-                } else if (pressed && (type == CCTOUCHENDED || type == CCTOUCHCANCELLED)) {
-                    pressed = false;
-                    OpenEditorNode::s_button->unselected();
-                }
-            }
-        }
-        // The settings menu may not receive the tap, so detect it here too
-        if (set && type == CCTOUCHENDED && !FXPopup::s_open) {
+        // Settings buttons may not receive taps, so handle them here
+        static OpenEditorNode* pressed = nullptr;
+        if (set && !FXPopup::s_open && !UpdatePopup::s_shown) {
             for (auto it = set->begin(); it != set->end(); ++it) {
                 auto touch = static_cast<CCTouch*>(*it);
-                auto start = touch->getStartLocation();
-                auto end = touch->getLocation();
-                if (ccpDistance(start, end) < 10.f && // a tap, not a scroll
-                    OpenEditorNode::hitsButton(start) && OpenEditorNode::hitsButton(end)) {
-                    OpenEditorNode::openEditor();
+                auto pos = touch->getLocation();
+                for (auto node : OpenEditorNode::s_nodes) {
+                    if (type == CCTOUCHBEGAN && node->hits(pos)) {
+                        pressed = node;
+                        node->button()->selected();
+                    } else if (node == pressed && (type == CCTOUCHENDED || type == CCTOUCHCANCELLED)) {
+                        pressed = nullptr;
+                        node->button()->unselected();
+                        if (type == CCTOUCHENDED && node->hits(pos) &&
+                            ccpDistance(touch->getStartLocation(), pos) < 10.f) {
+                            node->activate();
+                        }
+                    }
                 }
             }
         }
